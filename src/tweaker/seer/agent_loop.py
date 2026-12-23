@@ -44,6 +44,7 @@ class AgentResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     status: str = "completed"
     pending_user_input: dict[str, Any] | None = None
+    thinking_content: str = ""
 
 
 INVESTIGATION_TOOL_NAMES = {
@@ -1075,6 +1076,7 @@ def run_agent(run: SeerRun, question: str, payload: dict[str, Any]) -> AgentResu
                     usage=usage,
                     tool_calls=all_calls,
                     metadata={"iterations": len(blocks) + 1},
+                    thinking_content=turn.thinking_content,
                 )
             calls = [
                 {"id": call.id, "name": call.name, "arguments": call.arguments}
@@ -1086,6 +1088,7 @@ def run_agent(run: SeerRun, question: str, payload: dict[str, Any]) -> AgentResu
                     step="chat",
                     content=turn.content,
                     role="assistant",
+                    thinking_content=turn.thinking_content or None,
                     tool_calls=[
                         {
                             "id": call.id,

@@ -26,12 +26,15 @@ def block(
     role: str = "assistant",
     tool_calls: list[dict[str, Any]] | None = None,
     tool_results: list[dict[str, Any]] | None = None,
+    thinking_content: str | None = None,
 ) -> dict[str, Any]:
     message: dict[str, Any] = {
         "role": role,
         "content": content,
         "metadata": {"step": step, **(metadata or {})},
     }
+    if thinking_content:
+        message["thinking_content"] = thinking_content
     if tool_calls:
         message["tool_calls"] = tool_calls
     return {

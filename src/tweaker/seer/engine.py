@@ -686,6 +686,7 @@ def _execute_agent_chat(run_id: int) -> None:
                     step="chat",
                     content=result.answer or "I could not produce an answer from the available evidence.",
                     metadata={"referrer": current.referrer},
+                    thinking_content=result.thinking_content or None,
                 ),
             )
             current.run_metadata = {

@@ -194,12 +194,17 @@ class AnthropicProvider(LLMProvider):
         if getattr(response, "stop_reason", None) == "refusal":
             raise ProviderError("Claude refused the request")
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         raw_content: list[dict[str, Any]] = []
         for block in response.content:
             block_type = getattr(block, "type", "")
             if block_type == "text":
                 text_parts.append(getattr(block, "text", ""))
+            elif block_type == "thinking":
+                thinking_parts.append(
+                    getattr(block, "thinking", "") or getattr(block, "text", "") or ""
+                )
             elif block_type == "tool_use":
                 tool_calls.append(
                     ToolCall(
@@ -218,6 +223,7 @@ class AnthropicProvider(LLMProvider):
             usage=self._usage(response),
             raw_content=raw_content,
             stop_reason=str(getattr(response, "stop_reason", "") or ""),
+            thinking_content="".join(thinking_parts),
         )
 
 

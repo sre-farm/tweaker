@@ -51,6 +51,7 @@ class ToolTurn:
     usage: Usage = field(default_factory=Usage)
     raw_content: Any = None
     stop_reason: str = ""
+    thinking_content: str = ""
 
 
 class LLMProvider:
