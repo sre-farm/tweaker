@@ -9,10 +9,11 @@ from typing import Any
 from ..config import get_settings
 from ..db import session_scope
 from ..models import SeerRun
-from ..services.code_index import index_stats, index_workspace, search_index
+from ..services.code_index import index_stats, search_index
 from ..services.llm import get_provider
 from ..services.llm.base import ProviderError, ToolSpec, Usage
 from ..services.redaction import compact_event
+from .indexing import index_seer_workspace, read_index_key, repo_key
 from .repos import RepoDefinition, RepoManager
 from .rpc import SentryRPCClient
 from .state import block
@@ -619,24 +620,28 @@ class AgentRuntime:
         limit = min(max(int(args.get("limit") or 10), 1), 20)
         results = []
         for repo in self._select_repos(args.get("repo")):
-            repo_key = f"{repo.provider}:{repo.full_name}"
+            org_id = self.run.org_id
+            with session_scope() as session:
+                key = read_index_key(session, org_id, repo)
+            if key is None:
+                continue
             workspace = self.repo_manager.ensure(repo)
             matches = workspace.search(query, max_results=limit)
             if not matches:
                 with session_scope() as session:
-                    stats = index_stats(session, repo_key)
+                    stats = index_stats(session, key)
                 if stats["files"] == 0:
                     try:
-                        index_workspace(workspace, repo_key)
+                        index_seer_workspace(org_id, repo, workspace)
                     except Exception as exc:
-                        logger.info("Code index failed for %s: %s", repo_key, exc)
+                        logger.info("Code index failed for %s: %s", repo_key(repo), exc)
                 with session_scope() as session:
-                    matches = search_index(
-                        session,
-                        repo_ids=[repo_key],
-                        query=query,
-                        limit=limit,
-                    )
+                    key = read_index_key(session, org_id, repo)
+                    if key is None:
+                        continue
+                    matches = search_index(session, repo_ids=[key], query=query, limit=limit)
+                for match in matches:
+                    match["repo_id"] = repo_key(repo)
             for match in matches:
                 results.append({**match, "repo": repo.full_name})
                 if len(results) >= limit:

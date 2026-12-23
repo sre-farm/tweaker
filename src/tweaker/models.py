@@ -216,6 +216,16 @@ class SeerRun(Base, TimestampMixin):
     last_triggered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SeerRepositoryIndex(Base):
+    __tablename__ = "seer_repository_indexes"
+
+    org_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    repo_key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(80))
+    external_id: Mapped[str] = mapped_column(String(200), default="")
+    offboarded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class CodeIndexEntry(Base, TimestampMixin):
     __tablename__ = "code_index_entries"
     __table_args__ = (UniqueConstraint("repo_id", "path", name="uq_code_index_repo_path"),)

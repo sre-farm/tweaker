@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from typing import Any
 
 from sqlalchemy import delete, or_, select
@@ -39,16 +40,20 @@ def index_repository(repo: Repository, *, full: bool = False) -> dict[str, Any]:
 
 
 def index_workspace(
-    workspace: RepositoryWorkspace, repo_key: str, *, full: bool = False
+    workspace: RepositoryWorkspace,
+    repo_key: str,
+    *,
+    full: bool = False,
+    session: Session | None = None,
 ) -> dict[str, Any]:
     root = workspace.ensure()
     indexed = 0
     skipped = 0
     seen: set[str] = set()
-    with session_scope() as session:
+    with (nullcontext(session) if session is not None else session_scope()) as db:
         existing = {
             entry.path: entry
-            for entry in session.scalars(
+            for entry in db.scalars(
                 select(CodeIndexEntry).where(CodeIndexEntry.repo_id == repo_key)
             )
         }
@@ -69,7 +74,7 @@ def index_workspace(
                 continue
             symbols = extract_symbols(content)
             if previous is None:
-                session.add(
+                db.add(
                     CodeIndexEntry(
                         repo_id=repo_key,
                         path=relative,
@@ -89,13 +94,12 @@ def index_workspace(
             indexed += 1
         stale = [path for path in existing if path not in seen]
         if stale:
-            session.execute(
+            db.execute(
                 delete(CodeIndexEntry).where(
                     CodeIndexEntry.repo_id == repo_key,
                     CodeIndexEntry.path.in_(stale),
                 )
             )
-        session.commit()
     return {"repo_id": repo_key, "indexed": indexed, "skipped": skipped, "removed": len(stale)}
 
 

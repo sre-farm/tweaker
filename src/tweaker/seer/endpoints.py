@@ -622,6 +622,8 @@ def index_sentry_knowledge(auth: SeerContext = Depends(authenticate)) -> dict[st
 def export_indexes(
     payload: ExportIndexesRequest, auth: SeerContext = Depends(authenticate)
 ) -> dict[str, Any]:
+    if auth.org_id is not None and auth.org_id != payload.org_id:
+        raise HTTPException(status_code=403, detail="Index export organization mismatch")
     return indexing.export_org_indexes(payload.org_id, auth.viewer_header)
 
 
@@ -849,7 +851,23 @@ def code_review_pr_closed(
 def offboard_repository(
     payload: GenericPayload, auth: SeerContext = Depends(authenticate)
 ) -> dict[str, Any]:
-    return {"status": "ok"}
+    data = payload.model_dump()
+    nested = data.get("data") if isinstance(data.get("data"), dict) else {}
+    org_ids: set[int] = set()
+    for entry in (data, nested, *indexing.offboarding_repositories(data)):
+        for field in ("organization_id", "org_id"):
+            value = entry.get(field)
+            if value is not None:
+                if not str(value).isdecimal() or int(value) <= 0:
+                    raise HTTPException(status_code=400, detail="Invalid organization ID")
+                org_ids.add(int(value))
+
+    if auth.org_id is None and not get_settings().seer_api_shared_secret:
+        raise HTTPException(status_code=403, detail="Offboarding requires a signed request")
+    org_id = _org_id(auth, next(iter(org_ids), None))
+    if org_ids - {org_id}:
+        raise HTTPException(status_code=403, detail="Offboarding organization mismatch")
+    return indexing.offboard_repository(data, org_id)
 
 
 @router.post("/anomaly-detection/detect")
