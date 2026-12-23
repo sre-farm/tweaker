@@ -356,6 +356,18 @@ class SeerAssistedQuery(Base, TimestampMixin):
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
+class SeerReplaySummary(Base, TimestampMixin):
+    __tablename__ = "seer_replay_summaries"
+
+    org_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    replay_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    attempt_id: Mapped[str] = mapped_column(String(32), unique=True)
+    num_segments: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 

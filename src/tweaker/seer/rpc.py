@@ -25,6 +25,7 @@ class SentryRPCClient:
 
     Sentry exposes ``POST /api/0/seer-rpc/{method}/`` to the Seer service. The
     body is ``{"args": {...}}`` and is signed with ``SEER_RPC_SHARED_SECRET``.
+    Newer Sentry versions mount this endpoint under ``/api/0/internal/``.
     """
 
     def __init__(
@@ -64,7 +65,7 @@ class SentryRPCClient:
     def __exit__(self, *args: object) -> None:
         self.close()
 
-    def call(self, method: str, args: dict[str, Any]) -> Any:
+    def call(self, method: str, args: dict[str, Any], *, internal: bool = False) -> Any:
         body = json.dumps({"args": args}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
@@ -78,7 +79,8 @@ class SentryRPCClient:
             headers["Authorization"] = f"Rpcsignature rpc0:{signature}"
         if self.viewer_context:
             headers["X-Viewer-Context"] = self.viewer_context
-        url = f"{self.base_url}/api/0/seer-rpc/{method}/"
+        prefix = "/api/0/internal" if internal else "/api/0"
+        url = f"{self.base_url}{prefix}/seer-rpc/{method}/"
         response: httpx.Response | None = None
         for attempt in range(self.retries):
             try:
@@ -367,14 +369,14 @@ class SentryRPCClient:
     def get_replay_summary_logs(
         self, project_id: int, replay_id: str, num_segments: int = 10
     ) -> dict[str, Any]:
-        data = self.call(
-            "get_replay_summary_logs",
-            {
-                "project_id": project_id,
-                "replay_id": replay_id,
-                "num_segments": num_segments,
-            },
-        )
+        args = {
+            "project_id": project_id,
+            "replay_id": replay_id,
+            "num_segments": num_segments,
+        }
+        data = self.call("get_replay_summary_logs", args, internal=True)
+        if data is None:
+            data = self.call("get_replay_summary_logs", args)
         return data if isinstance(data, dict) else {}
 
     def get_profile_flamegraph(

@@ -15,6 +15,7 @@ from .seer.jobs import (
     execute_code_review_job,
     execute_feature_job,
     execute_pr_job,
+    execute_replay_summary_job,
 )
 from .services.tasks import poll_sentry_job, run_investigation_job
 
@@ -56,6 +57,7 @@ class WorkerSettings:
         execute_pr_job,
         execute_assisted_job,
         execute_code_review_job,
+        execute_replay_summary_job,
     ]
     cron_jobs: ClassVar[list] = cron_jobs
     on_startup: ClassVar = startup

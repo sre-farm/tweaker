@@ -13,7 +13,7 @@ from ..db import session_scope
 from ..models import SeerAssistedQuery, SeerRun, SeerServiceMap
 from ..services.llm import ProviderError, get_provider
 from ..services.usage import check_quota
-from . import indexing, lifecycle
+from . import indexing, lifecycle, replay_summary
 from .assisted import (
     assisted_query_state,
     compare_cohorts,
@@ -100,6 +100,7 @@ async def _schedule(job_name: str, *args: Any) -> None:
         "execute_pr_job": create_pr_for_run,
         "execute_assisted_job": execute_assisted_query,
         "execute_code_review_job": execute_code_review,
+        "execute_replay_summary_job": replay_summary.execute_replay_summary,
     }[job_name]
     task = asyncio.create_task(asyncio.to_thread(fn, *args))
     _background_tasks.add(task)
@@ -418,6 +419,49 @@ def state_pr(
                 ) == str(payload.pr_id):
                     return wire_state(run)
     return {"session": None}
+
+
+def _check_replay_scope(payload: replay_summary.ReplayScope, auth: SeerContext) -> None:
+    if auth.org_id is not None and auth.org_id != payload.organization_id:
+        raise HTTPException(status_code=403, detail="Replay summary organization mismatch")
+
+
+@router.post("/automation/summarize/replay/breadcrumbs/state")
+def replay_summary_state(
+    payload: replay_summary.ReplayStateRequest, auth: SeerContext = Depends(authenticate)
+) -> dict[str, Any]:
+    _check_replay_scope(payload, auth)
+    return replay_summary.get_state(payload)
+
+
+@router.post("/automation/summarize/replay/breadcrumbs/start")
+async def replay_summary_start(
+    payload: replay_summary.ReplayStartRequest, auth: SeerContext = Depends(authenticate)
+) -> dict[str, Any]:
+    _check_replay_scope(payload, auth)
+    attempt_id = await asyncio.to_thread(replay_summary.start_summary, payload)
+    if attempt_id:
+        try:
+            await _schedule(
+                "execute_replay_summary_job",
+                attempt_id,
+                payload.model_dump(mode="json"),
+                auth.viewer_header,
+            )
+        except Exception as exc:
+            await asyncio.to_thread(replay_summary.finish_summary, attempt_id, "error")
+            logger.warning("Could not queue Replay summary (%s)", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Could not queue Replay summary") from None
+    return {}
+
+
+@router.post("/automation/summarize/replay/breadcrumbs/delete", status_code=204)
+def replay_summary_delete(
+    payload: replay_summary.ReplayDeleteRequest, auth: SeerContext = Depends(authenticate)
+) -> Response:
+    _check_replay_scope(payload, auth)
+    replay_summary.delete_summaries(payload)
+    return Response(status_code=204)
 
 
 @router.post("/automation/summarize/issue")

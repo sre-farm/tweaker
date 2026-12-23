@@ -28,3 +28,11 @@ async def execute_code_review_job(ctx: dict[str, Any], review_id: int) -> None:
     from .codereview import execute_code_review
 
     await asyncio.to_thread(execute_code_review, review_id)
+
+
+async def execute_replay_summary_job(
+    ctx: dict[str, Any], attempt_id: str, payload: dict[str, Any], viewer: str | None
+) -> None:
+    from .replay_summary import execute_replay_summary
+
+    await asyncio.to_thread(execute_replay_summary, attempt_id, payload, viewer)
