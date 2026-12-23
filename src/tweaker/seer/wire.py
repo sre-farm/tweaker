@@ -208,3 +208,8 @@ class ExportIndexesRequest(WireModel):
 
 class GenericPayload(WireModel):
     pass
+
+
+class SupergroupDeleteRequest(WireModel):
+    project_id: int = Field(gt=0)
+    group_ids: list[int]

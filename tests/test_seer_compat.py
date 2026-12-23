@@ -159,13 +159,13 @@ def _fake_call(self, method: str, args: dict):
     return None
 
 
-def _viewer_token() -> str:
+def _viewer_token(org_id=ORG_ID, user_id=42) -> str:
     now = int(time.time())
     return jwt.encode(
         {
             "version": 2,
-            "actor": {"type": "user", "id": 42},
-            "organization_id": ORG_ID,
+            "actor": {"type": "user", "id": user_id},
+            "organization_id": org_id,
             "iat": now,
             "exp": now + 300,
             "iss": "sentry",
@@ -1136,3 +1136,188 @@ def test_user_input_response_resumes_explorer_run(client):
         and "acme/store" in block["message"]["content"]
         for block in session["blocks"]
     )
+
+
+def _post_signed(client, url, data, key=None):
+    body, headers = _signed(data)
+    if key:
+        headers["Idempotency-Key"] = key
+    return client.post(url, content=body, headers=headers)
+
+
+def test_supergroup_project_deletion(client):
+    base = "/v0/issues/supergroups/"
+    for project, group in [(12, 781), (23, 782), (12, 783)]:
+        payload = {
+            "project_id": project,
+            "group_id": group,
+            "organization_id": ORG_ID,
+            "issue": {"title": "DeleteExample: batch"},
+        }
+        sg = _post_signed(client, base + "cluster-lightweight", payload).json()["supergroup_id"]
+    target = {"organization_id": ORG_ID, "supergroup_id": sg}
+    delete = base + "delete-by-group-ids"
+    data = {"project_id": 12, "group_ids": [781, 781, 782, 783]}
+    assert client.post(delete, json=data).status_code == 401
+    assert _post_signed(client, delete, data).json() == {"deleted": 2}
+    assert _post_signed(client, delete, data).json() == {"deleted": 0}
+    remaining = _post_signed(client, base + "get", target).json()
+    assert remaining["project_ids"] == [23]
+    assert remaining["group_ids"] == [782]
+    assert _post_signed(client, delete, {**data, "project_id": 23}).json() == {"deleted": 1}
+    assert _post_signed(client, base + "get", target).status_code == 404
+
+
+def test_harness_chat(client, monkeypatch):
+    import re
+
+    monkeypatch.setattr(SentryRPCClient, "call", _fake_call)
+    base = "/v1/agents/chat/conversations/"
+    _, headers = _signed()
+    assert client.get("/v1/agents/chat/", headers=headers).json()["name"] == "chat"
+    message = {"content": [{"type": "text", "text": "Find checkout issues"}]}
+    data = {"title": "Checkout", "message": message}
+    assert _post_signed(client, base, data).status_code == 400
+    created = _post_signed(client, base, data, "create")
+    assert created.status_code == 201, created.text
+    cid = created.json()["conversation"]["id"]
+    assert re.fullmatch(r"conv_[A-Za-z0-9]{16}", cid)
+    assert _post_signed(client, base, data, "create").json() == created.json()
+    assert _post_signed(client, base, {**data, "title": "different"}, "create").status_code == 409
+    foreign = {**headers, "X-Viewer-Context": _viewer_token(999)}
+    assert client.get(base + cid + "/", headers=foreign).status_code == 404
+    url = base + cid + "/"
+    assert client.get(url, headers=headers).json()["title"] == "Checkout"
+    assert client.get(base + "?mine=true", headers=headers).json()["conversations"][0]["id"] == cid
+    for _ in range(2):
+        assert _post_signed(client, url + "messages/", message, "second").status_code == 202
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        page = client.get(url + "messages/?limit=200", headers=headers).json()
+        if page["events"] and not page["queuedMessages"]:
+            break
+        time.sleep(0.05)
+    assert page["events"][-1]["type"] == "run_completed", page
+    assert sum(m["role"] == "user" for m in page["messages"]) == 2
+    assert page["messages"][-1]["role"] == "assistant"
+    cursor = page["messages"][-1]["id"]
+    prev = client.get(url + f"messages/?before={cursor}&limit=1", headers=headers).json()
+    assert prev["messages"] == page["messages"][-2:-1]
+    assert prev["pageInfo"]["hasNextPage"]
+
+
+def test_harness_cancel_queued(client, monkeypatch):
+    from tweaker.seer import endpoints
+
+    async def hold(*args):
+        pass
+
+    monkeypatch.setattr(endpoints, "_schedule", hold)
+    base = "/v1/agents/chat/conversations/"
+    message = {"content": [{"type": "text", "text": "hello"}]}
+    cid = _post_signed(client, base, {"message": message}, "hold").json()["conversation"]["id"]
+    url = base + cid + "/"
+    _, headers = _signed()
+    assert client.get(url + "messages/", headers=headers).json()["queuedMessages"]
+    assert _post_signed(client, url + "cancel/", {}, "stop").status_code == 202
+    page = client.get(url + "messages/", headers=headers).json()
+    assert not page["queuedMessages"]
+    assert page["events"][0]["type"] == "run_cancelled"
+    _post_signed(client, url + "messages/", message, "resume")
+    _post_signed(client, url + "cancel/", {}, "stop")
+    assert client.get(url + "messages/", headers=headers).json()["queuedMessages"]
+
+
+def test_harness_assisted_query(client, monkeypatch):
+    from tweaker.seer import conversations
+
+    def translate(question, strategy):
+        assert (question, strategy) == ("slow spans", "Traces")
+        return {"query": "span.duration:>1s"}
+
+    monkeypatch.setattr(conversations, "translate_query", translate)
+    base = "/v1/agents/assisted_query/conversations/"
+    data = {
+        "message": {"content": [{"type": "text", "text": "slow spans"}]},
+        "parameters": {"projectIds": [5], "strategy": "Traces", "statsPeriod": "7d"},
+    }
+    created = _post_signed(client, base, data, "create")
+    assert created.status_code == 201, created.text
+    cid = created.json()["conversation"]["id"]
+    _, headers = _signed()
+    url = base + cid + "/messages/"
+    other = {**headers, "X-Viewer-Context": _viewer_token(user_id=101)}
+    assert client.get(url, headers=other).status_code == 404
+    assert client.get(url.replace("assisted_query", "chat"), headers=headers).status_code == 404
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        page = client.get(url, headers=headers).json()
+        if page["events"]:
+            break
+        time.sleep(0.05)
+    assert page["events"][-1]["type"] == "run_completed"
+    part = page["messages"][-1]["content"][0]
+    assert part["type"] == "tool_result"
+    result = part["structuredContent"]["assisted_query_result"]["responses"][0]
+    assert result["query"] == "span.duration:>1s"
+    assert result["stats_period"] == "7d"
+
+
+def test_harness_cancel_in_flight(client, monkeypatch):
+    from tweaker.db import session_scope
+    from tweaker.models import SeerRun
+    from tweaker.seer import conversations, endpoints
+    from tweaker.seer.state import block
+
+    jobs = []
+
+    async def capture(name, run_id):
+        jobs.append(run_id)
+
+    monkeypatch.setattr(endpoints, "_schedule", capture)
+    base = "/v1/agents/chat/conversations/"
+    message = {"content": [{"type": "text", "text": "hello"}]}
+    cid = _post_signed(client, base, {"message": message}, "active").json()["conversation"]["id"]
+    url = base + cid + "/"
+
+    def reply(run_id):
+        _post_signed(client, url + "cancel/", {}, "interrupt")
+        with session_scope() as session:
+            run = session.get(SeerRun, run_id)
+            run.blocks = [block(step="chat", content="Late answer")]
+            run.status = "completed"
+
+    monkeypatch.setattr(conversations, "execute_chat_run", reply)
+    conversations.execute_conversation(jobs[0])
+    _, headers = _signed()
+    page = client.get(url + "messages/", headers=headers).json()
+    assert page["events"][0]["type"] == "run_cancelled"
+    assert [m["role"] for m in page["messages"]] == ["user"]
+    with session_scope() as session:
+        assert session.get(SeerRun, jobs[0]).blocks == []
+
+
+def test_supergroup_legacy_memberships(client):
+    from tweaker.db import session_scope
+    from tweaker.models import SeerSupergroup
+
+    with session_scope() as session:
+        for projects in ([88], [88, 89]):
+            session.add(
+                SeerSupergroup(
+                    org_id=ORG_ID,
+                    fingerprint=f"legacy-{len(projects)}",
+                    group_ids=[880 + len(projects)],
+                    project_ids=projects,
+                )
+            )
+    base = "/v0/issues/supergroups/"
+    data = {"project_id": 88, "group_ids": [881, 882]}
+    body, headers = _signed(data)
+    headers["X-Viewer-Context"] = _viewer_token(999)
+    delete = base + "delete-by-group-ids"
+    assert client.post(delete, content=body, headers=headers).json() == {"deleted": 0}
+    assert _post_signed(client, delete, data).json() == {"deleted": 1}
+    lookup = {"organization_id": ORG_ID, "group_ids": data["group_ids"]}
+    items = _post_signed(client, base + "get-by-group-ids", lookup).json()["data"]
+    assert [item["group_ids"] for item in items] == [[882]]

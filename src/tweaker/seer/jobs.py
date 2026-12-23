@@ -36,3 +36,9 @@ async def execute_replay_summary_job(
     from .replay_summary import execute_replay_summary
 
     await asyncio.to_thread(execute_replay_summary, attempt_id, payload, viewer)
+
+
+async def execute_conversation_job(ctx: dict[str, Any], run_id: int) -> None:
+    from .conversations import execute_conversation
+
+    await asyncio.to_thread(execute_conversation, run_id)

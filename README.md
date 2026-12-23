@@ -44,6 +44,7 @@ Sentry workflow.
 | --- | --- |
 | `GET /v1/models` | Implemented |
 | `POST /v1/automation/agent/feature/run` | Implemented (`autofix`, `autofix_single_run`) |
+| `/v1/agents/{agent}/`, `/conversations/`, `/messages/`, `/cancel/` | Harness v2 text chat and Ask Seer query translation |
 | `POST /v1/automation/explorer/chat` | Implemented (Seer Agent) |
 | `POST /v1/automation/explorer/state` | Implemented (including `awaiting_user_input`) |
 | `POST /v1/automation/explorer/repos` | Implemented |
@@ -60,7 +61,7 @@ Sentry workflow.
 | `POST /v1/assisted-query/start`, `/state`, `/translate-agentic` | Implemented; translates and executes the query against Sentry |
 | `POST /v1/workflows/compare/cohort` | Implemented (cohort statistics) |
 | `POST /v1/explorer/service-map/update` | Persisted per organization |
-| `POST /v0/issues/supergroups/cluster-lightweight`, `/get`, `/get-by-group-ids` | Implemented with local supergroup clustering |
+| `POST /v0/issues/supergroups/cluster-lightweight`, `/get`, `/get-by-group-ids`, `/delete-by-group-ids` | Local clustering and project-scoped deletion |
 | `POST /v0/issues/similar-issues` | Implemented with local stack-trace similarity |
 | `GET /v0/issues/similar-issues/grouping-record/delete/{project_id}` | Implemented |
 | `/v1/anomaly-detection/detect`, `/store`, `/delete-alert-data`, `/alert-data` | Persisted detector history and threshold data; sensitivity/direction-aware robust z-score |

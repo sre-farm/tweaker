@@ -69,6 +69,35 @@ After a step completes, Tweaker calls Sentry's `call_on_completion_hook` RPC.
 Sentry's hook fetches the run state and advances the pipeline. For single runs,
 the hook records milestones and does not start another step.
 
+### Harness v2 conversations
+
+Checked against [Sentry d23858a](https://github.com/getsentry/sentry/tree/d23858a278d2df8486e960646e3ff72b5c346625).
+The `chat` agent uses Explorer. The `assisted_query` agent returns a filter in
+`structuredContent.assisted_query_result.responses` for Ask Seer to apply in
+the current search view. It does not execute searches or expand project scope.
+
+Under `/v1/agents/{agent}/`, GET returns agent details. GET and POST on
+`conversations/` list and create conversations. GET on `conversations/{id}/`
+returns details. Its `messages/` route accepts GET and POST and its `cancel/`
+route accepts POST. List requests accept `limit`, `before` or `after`.
+Writes require an `Idempotency-Key`. Create with
+`{"message":{"content":[{"type":"text","text":"Find slow spans"}]}}`.
+Follow-ups send the inner message object. Only text input is supported.
+A signed user viewer is required. Chat is shared within the organization,
+while assisted queries are scoped to their creator.
+
+Restart the API and any ARQ workers together. Startup creates the new turn
+and supergroup membership tables. Cancellation drops queued work and discards
+a running turn's output. In-flight provider calls can still finish.
+
+### Supergroup deletion
+
+`POST /v0/issues/supergroups/delete-by-group-ids` accepts `project_id` and
+`group_ids` and takes the organization from the signed viewer. Retries are safe.
+Single-project legacy rows are mapped on demand. For older multi-project
+clusters, re-cluster each issue to establish membership before deletion.
+Unknown memberships are preserved.
+
 ### `POST /v1/automation/explorer/chat`
 
 Seer Agent request. Tweaker creates an Explorer run, gathers issue context when

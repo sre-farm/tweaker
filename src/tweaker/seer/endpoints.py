@@ -13,7 +13,7 @@ from ..db import session_scope
 from ..models import SeerAssistedQuery, SeerRun, SeerServiceMap
 from ..services.llm import ProviderError, get_provider
 from ..services.usage import check_quota
-from . import indexing, lifecycle, replay_summary
+from . import conversations, indexing, lifecycle, replay_summary
 from .assisted import (
     assisted_query_state,
     compare_cohorts,
@@ -37,7 +37,12 @@ from .engine import (
 from .repos import RepoDefinition
 from .rpc import SentryRPCClient
 from .state import append_block, block, wire_state
-from .supergroups import cluster_lightweight, get_supergroup, get_supergroups_by_group_ids
+from .supergroups import (
+    cluster_lightweight,
+    delete_by_group_ids,
+    get_supergroup,
+    get_supergroups_by_group_ids,
+)
 from .wire import (
     AssistedQueryStartRequest,
     AssistedQueryStateRequest,
@@ -60,6 +65,7 @@ from .wire import (
     SummarizeIssueRequest,
     SupergroupByGroupIdsRequest,
     SupergroupClusterRequest,
+    SupergroupDeleteRequest,
     SupergroupGetRequest,
     TranslateAgenticRequest,
     UpdateRequest,
@@ -67,6 +73,7 @@ from .wire import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1", tags=["seer"])
+router.include_router(conversations.router)
 router_v0 = APIRouter(tags=["seer"])
 _background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -97,6 +104,7 @@ async def _schedule(job_name: str, *args: Any) -> None:
     fn = {
         "execute_feature_job": execute_feature_run,
         "execute_chat_job": execute_chat_run,
+        "execute_conversation_job": conversations.execute_conversation,
         "execute_pr_job": create_pr_for_run,
         "execute_assisted_job": execute_assisted_query,
         "execute_code_review_job": execute_code_review,
@@ -110,7 +118,7 @@ async def _schedule(job_name: str, *args: Any) -> None:
 def _load_run(run_id: int, auth: SeerContext) -> SeerRun:
     with session_scope() as session:
         run = session.get(SeerRun, run_id)
-        if run is None:
+        if run is None or run.kind.startswith("harness_"):
             raise HTTPException(status_code=404, detail="Run not found")
         if auth.org_id is not None and run.org_id != auth.org_id:
             raise HTTPException(status_code=404, detail="Run not found")
@@ -677,6 +685,8 @@ def _user_input_text(payload: dict[str, Any]) -> str:
 def supergroup_cluster(
     payload: SupergroupClusterRequest, auth: SeerContext = Depends(authenticate)
 ) -> dict[str, Any]:
+    if auth.org_id is not None and auth.org_id != payload.organization_id:
+        raise HTTPException(403, "Organization mismatch")
     return cluster_lightweight(payload.model_dump())
 
 
@@ -684,6 +694,8 @@ def supergroup_cluster(
 def supergroup_get(
     payload: SupergroupGetRequest, auth: SeerContext = Depends(authenticate)
 ) -> dict[str, Any]:
+    if auth.org_id is not None and auth.org_id != payload.organization_id:
+        raise HTTPException(403, "Organization mismatch")
     data = get_supergroup(payload.organization_id, payload.supergroup_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Supergroup not found")
@@ -694,7 +706,16 @@ def supergroup_get(
 def supergroup_by_group_ids(
     payload: SupergroupByGroupIdsRequest, auth: SeerContext = Depends(authenticate)
 ) -> dict[str, Any]:
+    if auth.org_id is not None and auth.org_id != payload.organization_id:
+        raise HTTPException(403, "Organization mismatch")
     return get_supergroups_by_group_ids(payload.organization_id, payload.group_ids)
+
+
+@router_v0.post("/v0/issues/supergroups/delete-by-group-ids")
+def supergroup_delete(
+    payload: SupergroupDeleteRequest, auth: SeerContext = Depends(authenticate)
+) -> dict[str, int]:
+    return {"deleted": delete_by_group_ids(_org_id(auth), payload.project_id, payload.group_ids)}
 
 
 @router_v0.get("/v0/issues/similar-issues/grouping-record/delete/{project_id}")

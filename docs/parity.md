@@ -2,7 +2,7 @@
 
 Tweaker targets the Seer contract exercised by the open-source Sentry client
 (`src/sentry/seer/signed_seer_api.py`, `agent/client_utils.py`, and
-`autofix/utils.py`). The HTTP surface is complete; capability depth varies.
+`autofix/utils.py`). Coverage varies by endpoint.
 
 ## HTTP contract
 
@@ -10,6 +10,7 @@ Tweaker targets the Seer contract exercised by the open-source Sentry client
 | --- | --- | --- |
 | `GET /v1/models` | Full | |
 | `POST /v1/automation/agent/feature/run` | Full | `autofix`, `autofix_rca`, `autofix_single_run` |
+| `/v1/agents/{agent}/` and conversation routes | Partial | Text chat and assisted query translation, polling, pagination, cancellation and idempotent writes |
 | `POST /v1/automation/explorer/chat` | Full | Bounded model-driven tool loop, custom tools, artifacts |
 | `POST /v1/automation/explorer/state` | Full | |
 | `POST /v1/automation/explorer/update` | Full | `create_pr`, `create_branch`, `select_solution`, `user_input_response`, `interrupt` |
@@ -36,6 +37,7 @@ Tweaker targets the Seer contract exercised by the open-source Sentry client
 | `POST /v0/issues/supergroups/cluster-lightweight` | Heuristic | Exception + code-area grouping |
 | `POST /v0/issues/supergroups/get` | Full | |
 | `POST /v0/issues/supergroups/get-by-group-ids` | Full | |
+| `POST /v0/issues/supergroups/delete-by-group-ids` | Partial | Preserves legacy memberships with ambiguous project ownership |
 | `POST /v0/issues/similar-issues` | Heuristic | Stack-trace token similarity |
 | `GET /v0/issues/similar-issues/grouping-record/delete/{project_id}` | Full | |
 | `POST /v1/anomaly-detection/detect` | Heuristic | Median/MAD robust z-score; honors sensitivity and direction |

@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -75,7 +75,12 @@ def session_scope() -> Iterator[Session]:
 def init_db() -> None:
     from . import models  # noqa: F401  (register mappings)
 
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    with engine.begin() as connection:
+        if engine.dialect.name == "postgresql":
+            # The API and ARQ worker start together and may both see missing tables.
+            connection.execute(text("SELECT pg_advisory_xact_lock(742791520)"))
+        Base.metadata.create_all(bind=connection)
     settings = get_settings()
     if settings.demo_mode:
         from .seed import seed_demo
