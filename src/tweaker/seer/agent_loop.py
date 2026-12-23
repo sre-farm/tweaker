@@ -1138,14 +1138,23 @@ def run_agent(run: SeerRun, question: str, payload: dict[str, Any]) -> AgentResu
                 result = runtime.execute(call.name, call.arguments)
                 text = json.dumps(result, default=str)
                 if len(text) > MAX_TOOL_RESULT_CHARS:
-                    text = text[:MAX_TOOL_RESULT_CHARS] + "… [truncated]"
-                results.append(
-                    {
-                        "tool_call_id": call.id,
-                        "tool_call_function": call.name,
-                        "content": text,
-                    }
-                )
+                    suffix = "… [truncated]"
+                    text = text[: MAX_TOOL_RESULT_CHARS - len(suffix)] + suffix
+                tool_result: dict[str, Any] = {
+                    "tool_call_id": call.id,
+                    "tool_call_function": call.name,
+                    "content": text,
+                }
+                structured = result.get("structuredContent") if isinstance(result, dict) else None
+                # The structured copy shares the persisted text's size budget.
+                remaining = MAX_TOOL_RESULT_CHARS - len(text)
+                if (
+                    remaining > 0
+                    and isinstance(structured, dict)
+                    and len(json.dumps(structured, default=str)) <= remaining
+                ):
+                    tool_result["structuredContent"] = structured
+                results.append(tool_result)
                 messages.append(
                     {
                         "role": "tool",
