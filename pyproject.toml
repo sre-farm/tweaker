@@ -54,9 +54,9 @@ tweaker-worker = "tweaker.worker:main"
 tweaker-mcp = "tweaker.mcp_server:main"
 
 [project.urls]
-Homepage = "https://github.com/tweaker/tweaker"
-Documentation = "https://github.com/tweaker/tweaker/tree/main/docs"
-Issues = "https://github.com/tweaker/tweaker/issues"
+Homepage = "https://github.com/sre-farm/tweaker"
+Documentation = "https://github.com/sre-farm/tweaker/tree/main/docs"
+Issues = "https://github.com/sre-farm/tweaker/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tweaker"]

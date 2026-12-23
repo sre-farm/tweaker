@@ -2,6 +2,8 @@
 
 **A drop-in, open-source Seer service for self-hosted Sentry.**
 
+[Source repository on GitHub](https://github.com/sre-farm/tweaker)
+
 Sentry's Seer UI, Autofix flow, issue summaries, and Seer Agent all speak a private
 HTTP contract to a backend service. On Sentry SaaS that service is closed source.
 Tweaker implements that service contract so a self-hosted Sentry installation can
