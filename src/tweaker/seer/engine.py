@@ -26,7 +26,7 @@ from ..services.llm.schema import AskAnswer, Diagnosis
 from ..services.patch import check_applies, strip_code_fences, validate_patch
 from ..services.usage import record_usage
 from . import lifecycle
-from .agent_loop import run_agent
+from .agent_loop import history_from_blocks, run_agent
 from .context import IssueContext, load_issue_context
 from .diff import unified_diff_to_patches
 from .publish import create_pull_request
@@ -644,6 +644,23 @@ def _pr_number(url: str | None) -> int | None:
         return None
 
 
+def _begin_chat_turn(run: SeerRun, payload: dict[str, Any], question: str) -> list[dict[str, str]]:
+    insert_index = payload.pop("insert_index", None)
+    blocks = run.blocks or []
+    if isinstance(insert_index, int):
+        # An edit applies to this turn only, even if the agent later pauses for input.
+        run.payload = dict(payload)
+        if 0 <= insert_index < len(blocks):
+            run.blocks = blocks[:insert_index]
+            metadata = dict(run.run_metadata or {})
+            metadata.pop("pending_user_input", None)
+            run.run_metadata = metadata
+
+    history = history_from_blocks(run.blocks or [])
+    append_block(run, block(step="chat", content=question, role="user"))
+    return history
+
+
 def _execute_agent_chat(run_id: int) -> None:
     started = time.monotonic()
     with session_scope() as session:
@@ -651,17 +668,17 @@ def _execute_agent_chat(run_id: int) -> None:
         if run is None:
             return
         payload = dict(run.payload or {})
+        question = str(payload.get("query") or "")
+        history = _begin_chat_turn(run, payload, question)
         metadata = dict(run.run_metadata or {})
         pending = metadata.pop("pending_user_input", None)
         if isinstance(pending, dict):
             payload["pending_user_input"] = pending
             run.run_metadata = metadata
-        question = str(payload.get("query") or "")
-        append_block(run, block(step="chat", content=question, role="user"))
         session.commit()
         session.expunge(run)
     try:
-        result = run_agent(run, question, payload)
+        result = run_agent(run, question, payload, history=history)
         with session_scope() as session:
             current = session.get(SeerRun, run_id)
             if current is None:
@@ -734,12 +751,10 @@ def execute_chat_run(run_id: int) -> None:
             run = session.get(SeerRun, run_id)
             if run is None:
                 return
-            payload = run.payload or {}
+            payload = dict(run.payload or {})
             question = str(payload.get("query") or "")
-            append_block(
-                run,
-                block(step="chat", content=question, role="user"),
-            )
+            history = _begin_chat_turn(run, payload, question)
+            session.commit()
             group_id = _group_id_from_payload(payload)
             context_parts: list[str] = []
             issue = None
@@ -958,7 +973,7 @@ def execute_chat_run(run_id: int) -> None:
             provider = get_provider()
             answer = provider.complete_structured(
                 system=ASK_SYSTEM,
-                prompt=build_ask_prompt(question, context_text, issue=issue),
+                prompt=build_ask_prompt(question, context_text, issue=issue, history=history),
                 schema=AskAnswer,
                 max_tokens=3000,
             )

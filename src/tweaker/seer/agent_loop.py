@@ -1022,6 +1022,36 @@ class AgentRuntime:
         }
 
 
+def history_from_blocks(
+    blocks: list[dict[str, Any]],
+    *,
+    max_messages: int = 20,
+    max_chars: int = 20_000,
+) -> list[dict[str, str]]:
+    """Convert prior run blocks into model conversation history.
+
+    Only user/assistant text is replayed. Tool calls are omitted because the
+    model can re-invoke tools, and replaying stale tool results is both noisy and
+    a prompt-injection risk.
+    """
+    history: list[dict[str, str]] = []
+    for item in blocks or []:
+        message = item.get("message") if isinstance(item, dict) else None
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        if role not in {"user", "assistant"}:
+            continue
+        content = str(message.get("content") or "").strip()
+        if not content:
+            continue
+        history.append({"role": role, "content": content[:8_000]})
+    trimmed = history[-max_messages:]
+    while trimmed and sum(len(item["content"]) for item in trimmed) > max_chars:
+        trimmed.pop(0)
+    return trimmed
+
+
 def _max_iterations(payload: dict[str, Any], options: dict[str, Any]) -> int:
     raw = payload.get("max_iterations") or options.get("max_iterations")
     try:
@@ -1031,7 +1061,12 @@ def _max_iterations(payload: dict[str, Any], options: dict[str, Any]) -> int:
     return max(1, min(value, 32))
 
 
-def run_agent(run: SeerRun, question: str, payload: dict[str, Any]) -> AgentResult:
+def run_agent(
+    run: SeerRun,
+    question: str,
+    payload: dict[str, Any],
+    history: list[dict[str, str]] | None = None,
+) -> AgentResult:
     provider = get_provider()
     if provider.name == "demo":
         raise ProviderError("The deterministic provider does not support the tool loop")
@@ -1053,10 +1088,17 @@ def run_agent(run: SeerRun, question: str, payload: dict[str, Any]) -> AgentResu
     ) as rpc:
         runtime = AgentRuntime(run, payload, rpc)
         messages: list[dict[str, Any]] = [
+            *[
+                {"role": str(item["role"]), "content": str(item["content"])}
+                for item in (history or [])
+                if isinstance(item, dict)
+                and item.get("role") in {"user", "assistant"}
+                and item.get("content")
+            ],
             {
                 "role": "user",
                 "content": _initial_prompt(question, payload),
-            }
+            },
         ]
         blocks: list[dict[str, Any]] = []
         all_calls: list[dict[str, Any]] = []
