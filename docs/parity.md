@@ -22,7 +22,7 @@ Tweaker targets the Seer contract exercised by the open-source Sentry client
 | `POST /v1/automation/oneshot/run` | Full | 5 one-shots |
 | `POST /v1/automation/coding-agent/state/update` | Full | |
 | `POST /v1/automation/coding-agent/state/set` | Full | |
-| `POST /v1/pr-metrics/delegated-agent-match` | Full | |
+| `POST /v1/pr-metrics/delegated-agent-match` | Full | Exact PR URL takes precedence over branch matches |
 | `POST /v1/automation/explorer/index` | Full | Indexes org/project repositories |
 | `POST /v1/automation/explorer/index/org-repo-knowledge` | Full | Indexes org/project repositories |
 | `POST /v1/automation/explorer/index/org-project-knowledge` | Accepted | |
@@ -46,7 +46,7 @@ Tweaker targets the Seer contract exercised by the open-source Sentry client
 | `POST /v1/code_review/check/rerun` | Full loop | New check run per rerun |
 | `POST /v1/code_review/review-request` | Full loop | Check run + review comments |
 | `POST /v1/code_review/pr-closed` | Full loop | Cancels matching check runs |
-| `POST /v1/offboarding/repository` | Accepted | |
+| `POST /v1/offboarding/repository` | Full | Removes the requesting organization's index data for the repo |
 
 ## Sentry RPC methods
 

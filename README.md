@@ -56,7 +56,7 @@ Sentry workflow.
 | `POST /v1/automation/oneshot/run` | `issue_view_title`, `chat_suggestions`, `agent_question`, `inbound_filter_name`, `autofix_issue_data_judge` |
 | `POST /v1/automation/coding-agent/state/update` | Implemented |
 | `POST /v1/automation/coding-agent/state/set` | Implemented |
-| `POST /v1/pr-metrics/delegated-agent-match` | Matches by branch, PR URL, or pull request id |
+| `POST /v1/pr-metrics/delegated-agent-match` | Prefers an exact PR URL and can fall back to a branch or PR ID. Returns the coding-agent ID when known. |
 | `POST /v1/assisted-query/start`, `/state`, `/translate-agentic` | Implemented; translates and executes the query against Sentry |
 | `POST /v1/workflows/compare/cohort` | Implemented (cohort statistics) |
 | `POST /v1/explorer/service-map/update` | Persisted per organization |
@@ -65,7 +65,7 @@ Sentry workflow.
 | `GET /v0/issues/similar-issues/grouping-record/delete/{project_id}` | Implemented |
 | `/v1/anomaly-detection/detect`, `/store`, `/delete-alert-data`, `/alert-data` | Persisted detector history and threshold data; sensitivity/direction-aware robust z-score |
 | `/v1/code_review`, `/check/rerun`, `/review-request`, `/pr-closed` | Check run/commit status, inline review comments, annotations, `original_run_id` rerun, and PR-closed cancellation |
-| `/v1/offboarding/repository` | Accepted |
+| `/v1/offboarding/repository` | Removes the requesting organization's index data for the disconnected repository |
 | Explorer indexing / export endpoints | Builds and exports the local code index for org/project repositories |
 | Seer → Sentry RPC | Issue/event/repo/committer/ownership/search/trace/log/metric/replay/profile/dsn/baseline, feature delivery, PR-created notification, and completion-hook calls |
 | Seer → Sentry lifecycle webhooks | `root_cause_*`, `solution_*`, `coding_*`, `pr_created`, `pr_ready_for_review`, `iteration_*`, `errored`, `stopped` |
@@ -84,11 +84,14 @@ distributions, run events/timeseries/trace queries, find issues by repository,
 file, function, or exception type, resolve team/project members and assignees,
 read file history/blame/commits, and call user-supplied custom tools. The loop
 honors Sentry's `max_iterations` and `enable_investigation_tools` run options.
-The `ask_user_question` tool pauses a run with `status: "awaiting_user_input"` and
-a `pending_user_input` payload; a follow-up chat or `user_input_response` update
-resumes it. Tool calls and results are written into the run state as `tool_use`
-blocks, which Sentry's Explorer UI can render. The deterministic demo provider
-keeps the one-shot retrieval path for air-gapped use.
+Multi-turn chat reuses earlier user and assistant text as context. Editing
+with `insert_index` replaces the transcript from that point onward in both chat
+paths. The `ask_user_question` tool pauses a run with
+`status: "awaiting_user_input"` and a `pending_user_input` payload. A follow-up
+chat or `user_input_response` update resumes it. Tool calls and results are written
+into the run state as `tool_use` blocks, which Sentry's Explorer UI can render.
+The deterministic demo provider keeps the one-shot retrieval path for
+air-gapped use.
 
 See [docs/parity.md](docs/parity.md) for the full endpoint and capability
 matrix, [docs/seer-compatibility.md](docs/seer-compatibility.md) for wire shapes,

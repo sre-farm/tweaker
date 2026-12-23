@@ -12,7 +12,9 @@ from tweaker.services.llm.schema import AskAnswer
 
 
 @pytest.mark.parametrize("with_tools", [True, False], ids=["agent", "fallback"])
-@pytest.mark.parametrize("insert_index", [0, 3, 6], ids=["first-turn", "later-turn", "append"])
+@pytest.mark.parametrize(
+    "insert_index", [0, 3, 6, None], ids=["first-turn", "later-turn", "append", "no-index"]
+)
 def test_chat_replaces_transcript_at_insert_index(client, monkeypatch, with_tools, insert_index):
     prefix = [
         block(step="chat", role="user", content="Keep this question"),
@@ -25,9 +27,20 @@ def test_chat_replaces_transcript_at_insert_index(client, monkeypatch, with_tool
         block(step="chat", role="user", content="Superseded follow-up"),
     ]
     original = prefix + old_tail
+    kept_count = len(original) if insert_index is None else insert_index
+    expected_history = [
+        {"role": message["role"], "content": message["content"]}
+        for item in original[:kept_count]
+        if (message := item["message"])["role"] in {"user", "assistant"}
+    ]
+    payload: dict[str, str | int] = {"query": "New question"}
+    if insert_index is not None:
+        payload["insert_index"] = insert_index
     prompts = []
+    tool_messages = []
 
     def complete_with_tools(*, messages, **kwargs):
+        tool_messages.extend(messages)
         prompts.extend(message["content"] for message in messages)
         return ToolTurn(content="New reply")
 
@@ -52,7 +65,7 @@ def test_chat_replaces_transcript_at_insert_index(client, monkeypatch, with_tool
             status="completed",
             blocks=original,
             run_metadata={"pending_user_input": {"data": {"question": "Old follow-up"}}},
-            payload={"query": "New question", "insert_index": insert_index},
+            payload=payload,
         )
         session.add(run)
         session.flush()
@@ -63,22 +76,29 @@ def test_chat_replaces_transcript_at_insert_index(client, monkeypatch, with_tool
     with session_scope() as session:
         stored = session.get(SeerRun, run_id)
         assert stored.status == "completed"
-        assert stored.blocks[:insert_index] == original[:insert_index]
+        assert stored.blocks[:kept_count] == original[:kept_count]
         assert [
             (item["message"]["role"], item["message"]["content"])
-            for item in stored.blocks[insert_index:]
+            for item in stored.blocks[kept_count:]
         ] == [
             ("user", "New question"),
             ("assistant", "New reply"),
         ]
         assert stored.payload.get("insert_index") is None
-        if insert_index < len(original):
+        if kept_count < len(original):
             assert stored.run_metadata.get("pending_user_input") is None
 
     prompt = "\n".join(prompts)
     assert "New question" in prompt
-    assert ("Keep this question" in prompt) == (insert_index > 0)
-    assert ("Superseded reply" in prompt) == (insert_index == len(original))
-    assert "Prior tool output" not in prompt
-    if insert_index < len(original):
+    if kept_count < len(original):
         assert "Old follow-up" not in prompt
+
+    if with_tools:
+        assert tool_messages[:-1] == expected_history
+        assert tool_messages[-1]["role"] == "user"
+    else:
+        history = prompt.split("<conversation>\n", 1)[1].split("\n</conversation>", 1)[0]
+        assert history.splitlines() == (
+            [f"{message['role']}: {message['content']}" for message in expected_history]
+            or ["(new conversation)"]
+        )

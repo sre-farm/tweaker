@@ -75,6 +75,12 @@ Seer Agent request. Tweaker creates an Explorer run, gathers issue context when
 the payload identifies one, answers with the configured model, and stores a user
 block plus an assistant block.
 
+When `run_id` is supplied, Tweaker continues the conversation and appends the
+new user block by default. With a valid `insert_index`, Tweaker replaces the
+blocks from that zero-based index onward and passes only earlier user and
+assistant text to the model. This applies to both the tool loop and the fallback
+chat path.
+
 ### `POST /v1/automation/explorer/state`
 
 Request: `{"run_id": 123, "organization_id": 1}`
@@ -215,8 +221,11 @@ run state:
 }
 ```
 
-The final assistant block contains the answer. This mirrors the block shape
-Sentry's Explorer UI already renders.
+The final assistant block contains the answer. Assistant blocks carry
+`message.thinking_content` when Anthropic returns thinking blocks. The tool loop
+includes `structuredContent` from custom tools when its serialized value and
+the stored text fit within the 12,000-character per-result budget. Otherwise
+Tweaker stores the text alone, truncating it to fit if needed.
 
 ## Additional contract endpoints
 
@@ -234,7 +243,7 @@ Sentry's Explorer UI already renders.
 | `POST /v1/explorer/service-map/update` | Persists nodes/edges per organization; returns 202 |
 | `POST /v1/automation/coding-agent/state/update` | Updates a coding-agent entry on a run |
 | `POST /v1/automation/coding-agent/state/set` | Replaces coding-agent entries on a run |
-| `POST /v1/pr-metrics/delegated-agent-match` | Matches a branch/PR URL to a run; 202 when unmatched |
+| `POST /v1/pr-metrics/delegated-agent-match` | Prefers an exact PR URL to a branch match. Returns the coding-agent ID or a `seer-<run_id>` fallback. Returns HTTP 202 when no run matches. |
 | `POST /v1/anomaly-detection/detect` | Robust median/MAD anomaly flags; honors `config.sensitivity` and `config.direction` |
 | `POST /v1/anomaly-detection/store` | Persists `{organization_id, project_id, alert, config, timeseries}` per detector |
 | `POST /v1/anomaly-detection/delete-alert-data` | Deletes the detector's stored history |
@@ -243,7 +252,12 @@ Sentry's Explorer UI already renders.
 | `POST /v1/automation/explorer/export-indexes` | Exports indexed files per repo under `tables` |
 | `POST /v1/code_review`, `/check/rerun`, `/review-request` | Creates a check run/commit status, posts inline review comments and annotations, and completes the check; `check/rerun` resolves `original_run_id` |
 | `POST /v1/code_review/pr-closed` | Cancels the matching check run |
-| `POST /v1/offboarding/repository` | Accepted |
+| `POST /v1/offboarding/repository` | Removes the requesting organization's index data for the disconnected repository |
+
+Offboarding uses the organization from the verified viewer context or a signed
+request body. Conflicting organization IDs are rejected. Other organizations'
+indexes and legacy shared rows are retained. The offboarded organization stops
+reading those shared rows for the disconnected repository.
 
 ## Blocks and artifacts
 
