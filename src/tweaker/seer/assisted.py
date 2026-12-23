@@ -313,6 +313,24 @@ def store_coding_agent_states(run_id: int, states: list[dict[str, Any]]) -> bool
         return True
 
 
+def _agent_id_for(
+    run: SeerRun, *, head_branch: str = "", pr_url: str = ""
+) -> str:
+    """Return the coding-agent id that produced the matching PR, when known."""
+    branch_match = None
+    for agent_id, agent in (run.coding_agents or {}).items():
+        if not isinstance(agent, dict):
+            continue
+        for result in agent.get("results") or []:
+            if not isinstance(result, dict):
+                continue
+            if pr_url and result.get("pr_url") == pr_url:
+                return str(agent_id)
+            if branch_match is None and head_branch and result.get("branch_name") == head_branch:
+                branch_match = str(agent_id)
+    return branch_match if branch_match is not None else f"seer-{run.id}"
+
+
 def match_delegated_agent(payload: dict[str, Any]) -> dict[str, Any] | None:
     org_id = int(payload.get("organization_id") or 0)
     head_branch = str(payload.get("head_branch") or "")
@@ -331,37 +349,38 @@ def match_delegated_agent(payload: dict[str, Any]) -> dict[str, Any] | None:
                 .limit(500)
             )
         )
+        fallback = None
         for run in runs:
             for repo, state in (run.repo_pr_states or {}).items():
                 if not isinstance(state, dict):
                     continue
                 if repo_filter and repo != repo_filter:
                     continue
-                if head_branch and state.get("branch_name") == head_branch:
-                    return {
-                        "run_id": run.id,
-                        "agent_id": f"seer-{run.id}",
-                        "signal_type": "branch",
-                        "match_path": repo,
-                    }
-                if pr_url and state.get("pr_url") == pr_url:
-                    return {
-                        "run_id": run.id,
-                        "agent_id": f"seer-{run.id}",
-                        "signal_type": "pr_url",
-                        "match_path": repo,
-                    }
-                if pull_request_id is not None and str(pull_request_id) in {
+                state_branch = str(state.get("branch_name") or "")
+                state_pr_url = str(state.get("pr_url") or "")
+                if pr_url and state_pr_url == pr_url:
+                    signal_type = "pr_url"
+                elif fallback is not None:
+                    continue
+                elif head_branch and state_branch == head_branch:
+                    signal_type = "branch"
+                elif pull_request_id is not None and str(pull_request_id) in {
                     str(state.get("pr_id")),
                     str(state.get("pr_number")),
                 }:
-                    return {
-                        "run_id": run.id,
-                        "agent_id": f"seer-{run.id}",
-                        "signal_type": "pull_request_id",
-                        "match_path": repo,
-                    }
-    return None
+                    signal_type = "pull_request_id"
+                else:
+                    continue
+                match = {
+                    "run_id": run.id,
+                    "agent_id": _agent_id_for(run, head_branch=state_branch, pr_url=state_pr_url),
+                    "signal_type": signal_type,
+                    "match_path": repo,
+                }
+                if signal_type == "pr_url" or not pr_url:
+                    return match
+                fallback = match
+    return fallback
 
 
 def export_indexes(org_id: int) -> dict[str, Any]:

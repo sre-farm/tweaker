@@ -965,7 +965,18 @@ def test_delegated_agent_match_by_pull_request_id(client):
                     "pr_creation_status": "completed",
                 }
             },
-            coding_agents={},
+            coding_agents={
+                "cursor-1": {
+                    "id": "cursor-1",
+                    "status": "completed",
+                    "results": [
+                        {
+                            "pr_url": "https://github.com/acme/store/pull/77",
+                            "branch_name": "tweaker/fix-77",
+                        }
+                    ],
+                }
+            },
             queued_feedback=[],
             usage={"usages": []},
             referrer="api.web",
@@ -987,6 +998,56 @@ def test_delegated_agent_match_by_pull_request_id(client):
     assert response.status_code == 200
     assert response.json()["run_id"] == run_id
     assert response.json()["signal_type"] == "pull_request_id"
+    assert response.json()["agent_id"] == "cursor-1"
+
+
+def test_delegated_agent_match_prefers_exact_pr_url_over_shared_branch(client):
+    from datetime import UTC, datetime
+
+    from tweaker.db import session_scope
+    from tweaker.models import SeerRun
+
+    branch = "tweaker/shared-branch"
+    exact_url = "https://github.com/acme/store/pull/81"
+    other_url = "https://github.com/acme/store/pull/82"
+    repo = "acme/store"
+    with session_scope() as session:
+        exact_run = SeerRun(
+            org_id=ORG_ID,
+            repo_pr_states={repo: {"branch_name": branch, "pr_url": exact_url}},
+            coding_agents={
+                "branch-only-agent": {"results": [{"branch_name": branch, "pr_url": other_url}]},
+                "exact-agent": {"results": [{"branch_name": branch, "pr_url": exact_url}]},
+            },
+            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+        newer_run = SeerRun(
+            org_id=ORG_ID,
+            repo_pr_states={repo: {"branch_name": branch, "pr_url": other_url}},
+            updated_at=datetime(2026, 1, 2, tzinfo=UTC),
+        )
+        session.add_all([exact_run, newer_run])
+        session.flush()
+        exact_run_id = exact_run.id
+
+    body, headers = _signed(
+        {
+            "organization_id": ORG_ID,
+            "head_branch": branch,
+            "pr_url": exact_url,
+            "repo": {"owner": "acme", "name": "store"},
+        }
+    )
+    response = client.post(
+        "/v1/pr-metrics/delegated-agent-match", content=body, headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "run_id": exact_run_id,
+        "agent_id": "exact-agent",
+        "signal_type": "pr_url",
+        "match_path": repo,
+    }
 
 
 def test_llm_generate_honors_schema_and_model(client, monkeypatch):
